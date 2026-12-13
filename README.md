@@ -2,9 +2,10 @@
 
 Standalone Foundry VTT module for text RP:
 
-1. When a **new** message is sent, chat jumps to it for **2 seconds**
-2. After that — or as soon as you scroll/click the log — chat works normally so you can read history between posts
-3. Loud ping when a message arrives while Foundry is **unfocused**
+1. A behind-the-scenes cursor tracks which messages this client has already seen
+2. Auto-scroll only fires for an **unseen new** post, and only for **2 seconds**
+3. After that — or as soon as you scroll/click the log — chat works normally between posts
+4. Loud ping when a **new** message arrives while Foundry is **unfocused**
 
 Compatible with Foundry **12–14**.
 
@@ -22,7 +23,7 @@ Enable **Chat Attention** for the world and reload.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Scroll to new messages (2 seconds) | on | Jump to bottom only for a freshly sent message |
+| Scroll to new messages (2 seconds) | on | Jump to bottom only for an unseen freshly sent message |
 | Ping when unfocused | on | Loud ping when a message arrives and Foundry isn’t focused |
 | Ping for my own messages | off | Also ping for messages you send |
 | Ping volume | 0.75 | 0–1 |

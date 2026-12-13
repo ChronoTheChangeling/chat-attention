@@ -1,8 +1,8 @@
 {
   "id": "chat-attention",
   "title": "Chat Attention",
-  "description": "Scrolls chat to a new message for 2 seconds after it is sent, then leaves chat alone so you can read history. Loud ping when Foundry is unfocused.",
-  "version": "0.1.7",
+  "description": "Watches for unseen new chat posts and scrolls to them for 2 seconds, then leaves chat alone. Loud ping when Foundry is unfocused.",
+  "version": "0.1.8",
   "compatibility": {
     "minimum": "12",
     "verified": "14",

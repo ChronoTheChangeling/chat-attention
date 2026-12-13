@@ -1,10 +1,12 @@
 /**
- * Chat Attention — live-message cursor: only yank for unseen new posts (2s window).
+ * Chat Attention — live-message cursor: yank only for unseen new posts.
+ * Auto-scroll lasts 2 seconds then releases so chat cannot stay stuck.
  * Loud ping when Foundry is unfocused.
  */
 
 const MODULE_ID = "chat-attention";
-const NEW_MESSAGE_WINDOW_MS = 2000;
+/** How long auto-scroll is allowed to keep yanking after a live new post. */
+const AUTO_SCROLL_MS = 2000;
 const CURSOR_POLL_MS = 250;
 
 /** Tracked window focus — more reliable than hasFocus() alone (Electron + browsers). */
@@ -60,23 +62,15 @@ function messageCreatedAt(message) {
   return Number.isFinite(ts) ? ts : 0;
 }
 
-function isFreshMessage(message) {
-  const created = messageCreatedAt(message);
-  // No post stamp → not a live send. Deep history pulls must not count as new.
-  if (!created) return false;
-  return Date.now() - created <= NEW_MESSAGE_WINDOW_MS;
-}
-
 function isInMessageCollection(message) {
   if (!message?.id || !game.messages) return false;
   if (typeof game.messages.get === "function") return Boolean(game.messages.get(message.id));
   return (game.messages.contents ?? []).some((m) => m.id === message.id);
 }
 
-/** Older cards loaded because the log scrolled up — not a recent send. */
+/** Older cards loaded because the log scrolled up — not a live send. */
 function isHistoryPull(message) {
   const ts = messageCreatedAt(message);
-  if (ts && Date.now() - ts > NEW_MESSAGE_WINDOW_MS) return true;
   if (ts && lastSeenTimestamp && ts < lastSeenTimestamp) return true;
   const newest = newestMessage();
   // Already in the collection, but not the newest post: Foundry is painting history.
@@ -103,15 +97,15 @@ function seedChatCursor() {
 }
 
 /**
- * True only for a live send: unseen, recent post stamp, not a history batch.
- * Scrolling up to pull deep history must never pass this gate.
+ * True only for a live send: unseen id, not older than the cursor, not a
+ * history batch. The 2s window is scroll duration, not a stamp filter.
  */
 function isLiveNewMessage(message) {
   if (!message?.id) return false;
   if (knownMessageIds.has(message.id)) return false;
   if (lastSeenNewestId && message.id === lastSeenNewestId) return false;
   if (isHistoryPull(message)) return false;
-  return isFreshMessage(message);
+  return true;
 }
 
 function rememberMessage(message) {
@@ -251,12 +245,11 @@ function forceScrollToNewest(chat = ui.chat) {
   }
 }
 
-function scheduleScrollForNewMessage(message) {
+function scheduleScrollForNewMessage(_message) {
   if (!game.settings.get(MODULE_ID, "alwaysScrollNew")) return;
 
-  const created = messageCreatedAt(message) || Date.now();
   userReleasedScroll = false;
-  autoScrollUntil = created + NEW_MESSAGE_WINDOW_MS;
+  autoScrollUntil = Date.now() + AUTO_SCROLL_MS;
   cancelPendingScrolls();
 
   const run = () => {
@@ -271,11 +264,8 @@ function scheduleScrollForNewMessage(message) {
   requestAnimationFrame(run);
   pendingScrollTimers.push(setTimeout(run, 50));
   pendingScrollTimers.push(setTimeout(run, 150));
-  pendingScrollTimers.push(
-    setTimeout(() => {
-      cancelPendingScrolls();
-    }, NEW_MESSAGE_WINDOW_MS)
-  );
+  // Hard stop so auto-scroll cannot stay stuck after 2 seconds.
+  pendingScrollTimers.push(setTimeout(releaseAutoScroll, AUTO_SCROLL_MS));
 }
 
 /**
@@ -361,8 +351,8 @@ function patchChatLogPostOne() {
 
 function registerSettings() {
   game.settings.register(MODULE_ID, "alwaysScrollNew", {
-    name: "Scroll to new messages (2 seconds)",
-    hint: "Jump chat to the bottom when a new unseen message is sent. After 2 seconds — or as soon as you scroll/click the log — chat behaves normally. Already-read history never triggers this.",
+    name: "Scroll to new messages",
+    hint: "When a new unseen message is sent, jump chat to the bottom for 2 seconds, then stop so you can read history. Deep history pulled while scrolling up never triggers this.",
     scope: "client",
     config: true,
     type: Boolean,
@@ -437,7 +427,7 @@ Hooks.once("ready", () => {
   };
   window.addEventListener("pointerdown", unlock, { once: true, capture: true });
   window.addEventListener("keydown", unlock, { once: true, capture: true });
-  console.log(`${MODULE_ID} | ready — live cursor + 2s new-message scroll`);
+  console.log(`${MODULE_ID} | ready — live cursor; auto-scroll 2s then release`);
 });
 
 Hooks.on("renderChatLog", () => {

@@ -1,8 +1,8 @@
 {
   "id": "chat-attention",
   "title": "Chat Attention",
-  "description": "Watches for unseen new chat posts (recent timestamp only) and scrolls to them for 2 seconds. Deep history pulled while scrolling up does not trigger. Loud ping when Foundry is unfocused.",
-  "version": "0.1.9",
+  "description": "When a new unseen chat post arrives, auto-scrolls for 2 seconds then stops. Deep history pulled while scrolling up does not trigger. Loud ping when Foundry is unfocused.",
+  "version": "0.1.10",
   "compatibility": {
     "minimum": "12",
     "verified": "14",

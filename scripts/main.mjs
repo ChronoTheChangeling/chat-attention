@@ -62,8 +62,28 @@ function messageCreatedAt(message) {
 
 function isFreshMessage(message) {
   const created = messageCreatedAt(message);
-  if (!created) return true;
+  // No post stamp → not a live send. Deep history pulls must not count as new.
+  if (!created) return false;
   return Date.now() - created <= NEW_MESSAGE_WINDOW_MS;
+}
+
+function isInMessageCollection(message) {
+  if (!message?.id || !game.messages) return false;
+  if (typeof game.messages.get === "function") return Boolean(game.messages.get(message.id));
+  return (game.messages.contents ?? []).some((m) => m.id === message.id);
+}
+
+/** Older cards loaded because the log scrolled up — not a recent send. */
+function isHistoryPull(message) {
+  const ts = messageCreatedAt(message);
+  if (ts && Date.now() - ts > NEW_MESSAGE_WINDOW_MS) return true;
+  if (ts && lastSeenTimestamp && ts < lastSeenTimestamp) return true;
+  const newest = newestMessage();
+  // Already in the collection, but not the newest post: Foundry is painting history.
+  if (newest && message?.id && newest.id !== message.id && isInMessageCollection(message)) {
+    return true;
+  }
+  return false;
 }
 
 function newestMessage() {
@@ -83,15 +103,14 @@ function seedChatCursor() {
 }
 
 /**
- * True only for a post this client has not seen yet, that is newer than the
- * cursor, and that was sent within the 2s live window.
+ * True only for a live send: unseen, recent post stamp, not a history batch.
+ * Scrolling up to pull deep history must never pass this gate.
  */
 function isLiveNewMessage(message) {
   if (!message?.id) return false;
   if (knownMessageIds.has(message.id)) return false;
-  const ts = messageCreatedAt(message);
-  if (ts && lastSeenTimestamp && ts < lastSeenTimestamp) return false;
   if (lastSeenNewestId && message.id === lastSeenNewestId) return false;
+  if (isHistoryPull(message)) return false;
   return isFreshMessage(message);
 }
 
@@ -328,8 +347,12 @@ function patchChatLogPostOne() {
 
     if (live) opts.scroll = true;
     const result = await original.call(this, message, opts);
-    if (!opts.before) considerLiveMessage(message);
-    else if (message?.id) rememberMessage(message);
+    // `before` = prepended history while scrolling up. Remember, never yank.
+    if (opts.before) {
+      if (message?.id) rememberMessage(message);
+    } else {
+      considerLiveMessage(message);
+    }
     return result;
   }
   patchedPostOne.__chatAttentionPatched = true;

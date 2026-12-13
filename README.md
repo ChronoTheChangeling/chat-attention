@@ -3,9 +3,10 @@
 Standalone Foundry VTT module for text RP:
 
 1. A behind-the-scenes cursor tracks which messages this client has already seen
-2. Auto-scroll only fires for an **unseen new** post, and only for **2 seconds**
-3. After that — or as soon as you scroll/click the log — chat works normally between posts
-4. Loud ping when a **new** message arrives while Foundry is **unfocused**
+2. Auto-scroll only fires for an **unseen new** post with a **recent post stamp** (within 2 seconds)
+3. Scrolling up a long log that **pulls deep history** does **not** count as new and does not auto-scroll
+4. After the 2-second window — or as soon as you scroll/click the log — chat works normally between posts
+5. Loud ping when a **new** message arrives while Foundry is **unfocused**
 
 Compatible with Foundry **12–14**.
 

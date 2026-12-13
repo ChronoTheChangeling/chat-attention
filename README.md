@@ -10,6 +10,8 @@ Standalone Foundry VTT module for text RP:
 
 Compatible with Foundry **12–14**.
 
+API reference for package authors: see Chrono’s `FOUNDRY_API_CAN_CANNOT.md` / [foundryvtt.com/api](https://foundryvtt.com/api/). For agent testing without desktop control, use **foundry-agent-bridge** (`POST http://127.0.0.1:8791/command`).
+
 ## Install
 
 In Foundry: **Add-on Modules → Install Module → Manifest URL**

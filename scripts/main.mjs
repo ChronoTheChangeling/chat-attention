@@ -421,6 +421,18 @@ Hooks.once("ready", () => {
   startChatCursor();
   bindUserScrollGuards();
 
+  const mod = game.modules.get(MODULE_ID);
+  if (mod) {
+    mod.api = {
+      get windowFocused() {
+        return windowFocused;
+      },
+      isGameFocused,
+      forceScrollToNewest,
+      releaseAutoScroll,
+    };
+  }
+
   const unlock = () => {
     const ctx = getAudioContext();
     if (ctx?.state === "suspended") void ctx.resume();

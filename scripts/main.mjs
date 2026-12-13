@@ -1,15 +1,21 @@
 /**
- * Chat Attention — always yank chat to brand-new messages; never on history loads.
+ * Chat Attention — yank to brand-new messages for 2 seconds, then leave chat alone.
  * Loud ping when Foundry is unfocused.
  */
 
 const MODULE_ID = "chat-attention";
+const NEW_MESSAGE_WINDOW_MS = 2000;
 
 /** Tracked window focus — more reliable than hasFocus() alone (Electron + browsers). */
 let windowFocused = true;
 
-/** Message ids we already scrolled for (avoids repeat yanks on re-render). */
-const scrolledMessageIds = new Set();
+/** Ignore the next scroll events we cause ourselves. */
+let ignoreProgrammaticScrollUntil = 0;
+
+/** Pending auto-scroll timers for the current new message. */
+const pendingScrollTimers = [];
+let autoScrollUntil = 0;
+let userReleasedScroll = false;
 
 function trackFocus() {
   const sync = () => {
@@ -40,6 +46,37 @@ function isOwnMessage(message, userId) {
   if (message?.user?.id === me) return true;
   if (message?.author?.id === me) return true;
   return false;
+}
+
+function messageCreatedAt(message) {
+  const ts = Number(message?.timestamp ?? message?.createdAt ?? 0);
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+function isFreshMessage(message) {
+  const created = messageCreatedAt(message);
+  if (!created) return true;
+  return Date.now() - created <= NEW_MESSAGE_WINDOW_MS;
+}
+
+function canAutoScroll() {
+  if (!game.settings.get(MODULE_ID, "alwaysScrollNew")) return false;
+  if (userReleasedScroll) return false;
+  if (Date.now() > autoScrollUntil) return false;
+  return true;
+}
+
+function cancelPendingScrolls() {
+  while (pendingScrollTimers.length) {
+    const id = pendingScrollTimers.pop();
+    clearTimeout(id);
+  }
+}
+
+function releaseAutoScroll() {
+  userReleasedScroll = true;
+  autoScrollUntil = 0;
+  cancelPendingScrolls();
 }
 
 /** Attention-grabbing triple ping via Web Audio. */
@@ -111,52 +148,27 @@ function rootElementsForChat(chat = ui.chat) {
   return roots.filter(Boolean);
 }
 
-function overflowParents(start) {
-  const found = [];
-  let node = start;
-  while (node && node !== document.body) {
-    if (node instanceof HTMLElement) {
-      const style = getComputedStyle(node);
-      const oy = style.overflowY;
-      if ((oy === "auto" || oy === "scroll" || oy === "overlay") && node.scrollHeight > node.clientHeight + 1) {
-        found.push(node);
-      }
-    }
-    node = node.parentElement;
-  }
-  return found;
-}
-
-function chatScrollTargets(chat = ui.chat) {
-  const targets = new Set();
-
+function chatLogElements(chat = ui.chat) {
+  const els = [];
   for (const root of rootElementsForChat(chat)) {
     if (!root?.querySelectorAll) continue;
-    const candidates = root.querySelectorAll(
-      "#chat-log, .chat-log, .chat-scroll, [data-application-part='log'], ol.chat-log, .scrollable"
-    );
-    for (const el of candidates) {
-      targets.add(el);
-      for (const parent of overflowParents(el)) targets.add(parent);
-    }
-
-    const lastMsg = root.querySelector(".chat-message:last-child, li.chat-message:last-child");
-    if (lastMsg) {
-      targets.add(lastMsg);
-      for (const parent of overflowParents(lastMsg)) targets.add(parent);
-    }
+    root
+      .querySelectorAll("#chat-log, .chat-log, [data-application-part='log'], ol.chat-log")
+      .forEach((el) => els.push(el));
   }
-
-  if (!targets.size) {
+  if (!els.length) {
     document
-      .querySelectorAll("#chat-log, .chat-log, .chat-scroll, [data-application-part='log']")
-      .forEach((el) => targets.add(el));
+      .querySelectorAll("#chat-log, .chat-log, [data-application-part='log']")
+      .forEach((el) => els.push(el));
   }
-
-  return [...targets];
+  return els;
 }
 
 function forceScrollToNewest(chat = ui.chat) {
+  if (!canAutoScroll()) return;
+
+  ignoreProgrammaticScrollUntil = Date.now() + 80;
+
   if (chat && typeof chat.scrollBottom === "function") {
     void chat.scrollBottom({
       popout: true,
@@ -164,49 +176,63 @@ function forceScrollToNewest(chat = ui.chat) {
       scrollOptions: { behavior: "instant", block: "end" },
     });
   }
-  if (chat?.popout && typeof chat.popout.scrollBottom === "function") {
-    void chat.popout.scrollBottom({
-      waitImages: false,
-      scrollOptions: { behavior: "instant", block: "end" },
-    });
-  }
 
-  for (const el of chatScrollTargets(chat)) {
-    if ("scrollTop" in el) el.scrollTop = el.scrollHeight;
-    if (typeof el.scrollIntoView === "function" && el.classList?.contains("chat-message")) {
-      el.scrollIntoView({ block: "end", inline: "nearest", behavior: "instant" });
-    }
+  for (const log of chatLogElements(chat)) {
+    log.scrollTop = log.scrollHeight;
   }
 }
 
-/** Yank to bottom for a newly created message only. */
-function scheduleScrollForNewMessage(messageId) {
+function scheduleScrollForNewMessage(message) {
   if (!game.settings.get(MODULE_ID, "alwaysScrollNew")) return;
-  if (messageId && scrolledMessageIds.has(messageId)) return;
-  if (messageId) {
-    scrolledMessageIds.add(messageId);
-    // Bound memory for long sessions
-    if (scrolledMessageIds.size > 200) {
-      const first = scrolledMessageIds.values().next().value;
-      scrolledMessageIds.delete(first);
-    }
-  }
+  if (!isFreshMessage(message)) return;
 
-  const run = () => forceScrollToNewest();
+  const created = messageCreatedAt(message) || Date.now();
+  userReleasedScroll = false;
+  autoScrollUntil = created + NEW_MESSAGE_WINDOW_MS;
+  cancelPendingScrolls();
+
+  const run = () => {
+    if (!canAutoScroll()) {
+      cancelPendingScrolls();
+      return;
+    }
+    forceScrollToNewest();
+  };
+
   run();
-  requestAnimationFrame(() => {
-    run();
-    setTimeout(run, 0);
-    setTimeout(run, 50);
-    setTimeout(run, 150);
-    setTimeout(run, 400);
-  });
+  requestAnimationFrame(run);
+  pendingScrollTimers.push(setTimeout(run, 50));
+  pendingScrollTimers.push(setTimeout(run, 150));
+  pendingScrollTimers.push(
+    setTimeout(() => {
+      cancelPendingScrolls();
+    }, NEW_MESSAGE_WINDOW_MS)
+  );
+}
+
+function onUserChatScroll(event) {
+  if (Date.now() < ignoreProgrammaticScrollUntil) return;
+  const log = event.currentTarget;
+  if (!(log instanceof HTMLElement)) return;
+  const max = log.scrollHeight - log.clientHeight;
+  if (max <= 0) return;
+  // Treat any user movement away from bottom as taking over.
+  if (log.scrollTop < max - 8) releaseAutoScroll();
+}
+
+function bindUserScrollGuards() {
+  for (const log of chatLogElements()) {
+    if (log.__chatAttentionScrollGuard) continue;
+    log.addEventListener("wheel", releaseAutoScroll, { passive: true });
+    log.addEventListener("pointerdown", releaseAutoScroll, { passive: true });
+    log.addEventListener("scroll", onUserChatScroll, { passive: true });
+    log.__chatAttentionScrollGuard = true;
+  }
 }
 
 /**
- * Patch ChatLog#postOne for brand-new posts only.
- * History batch loads use renderBatch / prepend — not this path — so scrolling
- * up to read old messages will not yank you back down.
+ * Patch ChatLog#postOne so a *fresh* append can scroll once.
+ * History prepends (`before`) and stale messages are left to Foundry.
  */
 function patchChatLogPostOne() {
   const ChatLog = getChatLogClass();
@@ -215,15 +241,14 @@ function patchChatLogPostOne() {
   const original = ChatLog.prototype.postOne;
   async function patchedPostOne(message, options = {}) {
     const opts = { ...options };
-    const forceNew = game.settings.get(MODULE_ID, "alwaysScrollNew");
-    // Only force when appending a new message (default postOne path), not when
-    // prepending history via `before`.
-    if (forceNew && !opts.before) opts.scroll = true;
+    const fresh =
+      game.settings.get(MODULE_ID, "alwaysScrollNew") &&
+      !opts.before &&
+      isFreshMessage(message);
+
+    if (fresh) opts.scroll = true;
     const result = await original.call(this, message, opts);
-    if (forceNew && !opts.before) {
-      forceScrollToNewest(this);
-      scheduleScrollForNewMessage(message?.id);
-    }
+    if (fresh) scheduleScrollForNewMessage(message);
     return result;
   }
   patchedPostOne.__chatAttentionPatched = true;
@@ -232,8 +257,8 @@ function patchChatLogPostOne() {
 
 function registerSettings() {
   game.settings.register(MODULE_ID, "alwaysScrollNew", {
-    name: "Always scroll to new messages",
-    hint: "Jump chat to the bottom whenever a brand-new message arrives. Scrolling up through older history will not yank you down.",
+    name: "Scroll to new messages (2 seconds)",
+    hint: "Jump chat to the bottom when a message is sent. After 2 seconds — or as soon as you scroll/click the log — chat behaves normally so you can read history between posts.",
     scope: "client",
     config: true,
     type: Boolean,
@@ -270,8 +295,8 @@ function registerSettings() {
 }
 
 function onChatMessage(message, _options, userId) {
-  // createChatMessage = brand new only (not history batch renders).
-  scheduleScrollForNewMessage(message?.id);
+  scheduleScrollForNewMessage(message);
+  bindUserScrollGuards();
 
   if (isGameFocused()) return;
   if (!game.settings.get(MODULE_ID, "notifyWhenUnfocused")) return;
@@ -295,6 +320,7 @@ Hooks.once("setup", () => {
 Hooks.once("ready", () => {
   trackFocus();
   patchChatLogPostOne();
+  bindUserScrollGuards();
 
   const unlock = () => {
     const ctx = getAudioContext();
@@ -302,9 +328,11 @@ Hooks.once("ready", () => {
   };
   window.addEventListener("pointerdown", unlock, { once: true, capture: true });
   window.addEventListener("keydown", unlock, { once: true, capture: true });
-  console.log(`${MODULE_ID} | ready — yank on new messages only + unfocused ping`);
+  console.log(`${MODULE_ID} | ready — 2s new-message scroll, then normal chat`);
 });
 
-// Intentionally NOT hooked to renderChatMessage / renderChatMessageHTML:
-// those also fire when Foundry loads older messages while you scroll up.
+Hooks.on("renderChatLog", () => {
+  bindUserScrollGuards();
+});
+
 Hooks.on("createChatMessage", onChatMessage);

@@ -1,8 +1,8 @@
 {
   "id": "chat-attention",
   "title": "Chat Attention",
-  "description": "Always scrolls chat to brand-new messages. Does not yank you when loading older history. Loud ping when Foundry is unfocused.",
-  "version": "0.1.6",
+  "description": "Scrolls chat to a new message for 2 seconds after it is sent, then leaves chat alone so you can read history. Loud ping when Foundry is unfocused.",
+  "version": "0.1.7",
   "compatibility": {
     "minimum": "12",
     "verified": "14",
